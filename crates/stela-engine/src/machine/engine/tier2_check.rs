@@ -104,7 +104,9 @@ impl<H: Host, D: Devices> Machine<H, D> {
         let mut words = alloc::vec![0; block.source_bytes()];
         // Its words as installed: else the guest rewrote them, and its next
         // IC IVAU takes the block away.
-        let pure = self.host.read_ram(physical, &mut words)
+        let read = self.host.read_ram(physical, &mut words);
+        crate::usb_audio_limit::fix(&mut words);
+        let pure = read
             && super::source_hash(&words) == hash
             && words
                 .as_chunks::<4>()

@@ -1091,6 +1091,8 @@ impl<H: Host, D: Devices> Machine<H, D> {
                 pc,
             ))));
         }
+        // Before anything keys on the bytes.
+        crate::usb_audio_limit::fix(source);
         // A block from elsewhere is used only when its bytes are among
         // those read, and so validated against the stored page.
         let within =
@@ -2649,7 +2651,13 @@ impl<H: Host, D: Devices> Machine<H, D> {
         if !self.host.read_ram(physical, &mut bytes) {
             return Err(self.unsupported(RequirementKind::Fetch { physical }));
         }
-        Ok(self.admit(u32::from_le_bytes(bytes)))
+        let host = &mut self.host;
+        let word = crate::usb_audio_limit::fix_word(
+            u32::from_le_bytes(bytes),
+            physical,
+            &mut |at, buffer| host.read_ram(at, buffer),
+        );
+        Ok(self.admit(word))
     }
 
     /// The word the profile's chip executes for `word` (`Chip::admit`).

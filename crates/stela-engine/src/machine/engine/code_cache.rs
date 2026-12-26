@@ -154,6 +154,7 @@ impl<H: Host, D: Devices> Machine<H, D> {
         if !self.host.read_ram(block.physical, bytes) {
             return;
         }
+        crate::usb_audio_limit::fix(bytes);
         let raw = source_hash(bytes);
         // A block's hash is of the bytes its compile admitted.
         for word in bytes.as_chunks_mut::<4>().0 {
