@@ -18,6 +18,8 @@ const OLD_HIGH: u32 = 0x0001;
 /// 5000000 = 0x4C_4B40.
 const NEW_LOW: u32 = 0x4b40;
 const NEW_HIGH: u32 = 0x004c;
+/// macOS's page.
+const GUEST_PAGE: u64 = 0x4000;
 
 fn mov(low: u32, rd: u32) -> u32 {
     MOVZ_W | (low << 5) | rd
@@ -45,8 +47,9 @@ fn matches(words: [u32; 4]) -> Option<u32> {
     .then_some(rd)
 }
 
-/// Raise every limit in `source`, a run of little-endian instruction words.
-pub fn fix(source: &mut [u8]) {
+/// Raise every limit wholly in `source`, a run of little-endian instruction
+/// words.
+fn fix(source: &mut [u8]) {
     let count = source.len() / 4;
     if count < 4 {
         return;
@@ -71,6 +74,22 @@ pub fn fix(source: &mut [u8]) {
     }
 }
 
+/// Raise every limit in `source`, the guest's bytes at `physical`, with `read`
+/// giving those around it: a limit across either end is raised as its whole
+/// is, so a run's words do not depend on where the run was cut.
+pub fn fix_at(source: &mut [u8], physical: u64, read: &mut dyn FnMut(u64, &mut [u8]) -> bool) {
+    fix(source);
+    let count = source.len() / 4;
+    // Only a limit's first two words change, and `fix` saw every limit whose
+    // four words are here: what is left is the first word and the last three.
+    for i in (0..count).filter(|&i| i == 0 || i + 3 >= count) {
+        let at = i * 4;
+        let word = u32::from_le_bytes(source[at..at + 4].try_into().expect("a word"));
+        let fixed = fix_word(word, physical.wrapping_add(at as u64), read);
+        source[at..at + 4].copy_from_slice(&fixed.to_le_bytes());
+    }
+}
+
 /// The word one instruction executes as, read alone: `word` at `physical`,
 /// with `read` giving the guest's bytes around it.
 pub fn fix_word(word: u32, physical: u64, read: &mut dyn FnMut(u64, &mut [u8]) -> bool) -> u32 {
@@ -84,6 +103,10 @@ pub fn fix_word(word: u32, physical: u64, read: &mut dyn FnMut(u64, &mut [u8]) -
     } else {
         physical.wrapping_sub(4)
     };
+    // The next physical page need not be the next virtual one.
+    if start / GUEST_PAGE != start.wrapping_add(15) / GUEST_PAGE {
+        return word;
+    }
     let mut bytes = [0u8; 16];
     if !read(start, &mut bytes) {
         return word;
@@ -140,5 +163,36 @@ mod tests {
         assert_eq!(fix_word(words[0], BASE, &mut read), mov(NEW_LOW, 8));
         assert_eq!(fix_word(words[1], BASE + 4, &mut read), movk(NEW_HIGH, 8));
         assert_eq!(fix_word(words[2], BASE + 8, &mut read), words[2]);
+    }
+
+    #[test]
+    fn a_limit_cut_by_the_end_of_its_run_is_raised_as_the_whole_is() {
+        const BASE: u64 = 0x4048;
+        let raw = bytes(&[
+            0xd503201f, 0x52871008, 0x72a00028, 0x29402ac9, 0x6b0a013f, 0xd503201f,
+        ]);
+        let mut whole = raw.clone();
+        fix(&mut whole);
+        assert_ne!(whole, raw);
+        // Every run of the words, single instructions included.
+        for start in 0..6 {
+            for end in start + 1..=6 {
+                let mut run = raw[start * 4..end * 4].to_vec();
+                fix_at(&mut run, BASE + start as u64 * 4, &mut |at, buffer| {
+                    let from = (at - BASE) as usize;
+                    buffer.copy_from_slice(&raw[from..from + buffer.len()]);
+                    true
+                });
+                assert_eq!(run, whole[start * 4..end * 4], "words {start}..{end}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_limit_is_not_read_across_a_guest_page() {
+        let mut run = bytes(&[0x52871008]);
+        let original = run.clone();
+        fix_at(&mut run, 0x7ffc, &mut |_, _| panic!("read past the page"));
+        assert_eq!(run, original);
     }
 }

@@ -1091,8 +1091,6 @@ impl<H: Host, D: Devices> Machine<H, D> {
                 pc,
             ))));
         }
-        // Before anything keys on the bytes.
-        crate::usb_audio_limit::fix(source);
         // A block from elsewhere is used only when its bytes are among
         // those read, and so validated against the stored page.
         let within =
@@ -1109,6 +1107,11 @@ impl<H: Host, D: Devices> Machine<H, D> {
             false => self.stored_page(pc, physical, source),
         };
         self.statistics.page_ticks += self.host.counter().wrapping_sub(reading);
+        // After the stored page is validated against the guest's own bytes.
+        let host = &mut self.host;
+        crate::usb_audio_limit::fix_at(source, physical, &mut |at, buffer| {
+            host.read_ram(at, buffer)
+        });
         let preparation = self.preparation(variant);
         preparation.admit(source);
         if sited && self.device_site(physical) {
