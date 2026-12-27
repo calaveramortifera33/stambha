@@ -5,9 +5,12 @@
 //! `start_io` failed with 'what' and no app played through Stela USB Audio.
 //!
 //! The limit is built inline as `mov wN, #0x3880; movk wN, #0x1, lsl #16`
-//! (80000 ns), then converted by the cached timebase (`ldp`, `cmp`). Reading
-//! code to translate, the engine takes that pair, in that context alone, as
-//! 5000000 ns. Guest memory is never written, so macOS's pages stay as signed.
+//! (80000 ns), then converted by the cached timebase, which starts with a
+//! 32-bit `ldp` and `cmp`. Reading code to translate, the engine takes the
+//! pair as 5000000 ns where one fetch page holds it followed by any 32-bit
+//! `ldp` (signed offset) and any 32-bit register `cmp`: their registers are
+//! not checked, and neither is the program. Guest memory is never written, so
+//! macOS's pages stay as signed.
 
 const MOVZ_W: u32 = 0x5280_0000;
 const MOVK_W_16: u32 = 0x72a0_0000;
