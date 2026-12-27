@@ -18,8 +18,8 @@ const OLD_HIGH: u32 = 0x0001;
 /// 5000000 = 0x4C_4B40.
 const NEW_LOW: u32 = 0x4b40;
 const NEW_HIGH: u32 = 0x004c;
-/// macOS's page.
-const GUEST_PAGE: u64 = 0x4000;
+/// The page a block's code is read from and invalidated by.
+const FETCH_PAGE: u64 = 4096;
 
 fn mov(low: u32, rd: u32) -> u32 {
     MOVZ_W | (low << 5) | rd
@@ -76,7 +76,7 @@ fn fix(source: &mut [u8]) {
 
 /// Raise every limit in `source`, the guest's bytes at `physical`, with `read`
 /// giving those around it: a limit across either end is raised as its whole
-/// is, so a run's words do not depend on where the run was cut.
+/// is, so a run's words do not depend on where the run was cut in its page.
 pub fn fix_at(source: &mut [u8], physical: u64, read: &mut dyn FnMut(u64, &mut [u8]) -> bool) {
     fix(source);
     let count = source.len() / 4;
@@ -103,8 +103,8 @@ pub fn fix_word(word: u32, physical: u64, read: &mut dyn FnMut(u64, &mut [u8]) -
     } else {
         physical.wrapping_sub(4)
     };
-    // The next physical page need not be the next virtual one.
-    if start / GUEST_PAGE != start.wrapping_add(15) / GUEST_PAGE {
+    // A write to the next page would not discard this one's blocks.
+    if start / FETCH_PAGE != start.wrapping_add(15) / FETCH_PAGE {
         return word;
     }
     let mut bytes = [0u8; 16];
@@ -189,10 +189,10 @@ mod tests {
     }
 
     #[test]
-    fn a_limit_is_not_read_across_a_guest_page() {
+    fn a_limit_across_two_fetch_pages_keeps_its_words() {
         let mut run = bytes(&[0x52871008]);
         let original = run.clone();
-        fix_at(&mut run, 0x7ffc, &mut |_, _| panic!("read past the page"));
+        fix_at(&mut run, 0x6ffc, &mut |_, _| panic!("read past the page"));
         assert_eq!(run, original);
     }
 }
